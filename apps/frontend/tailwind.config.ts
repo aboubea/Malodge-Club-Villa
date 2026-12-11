@@ -14,6 +14,8 @@ const config: Config = {
     extend: {
       colors: {
         canvas: token('canvas'),
+        rail: token('rail'),
+        sand: token('sand'),
         surface: token('surface'),
         'surface-2': token('surface-2'),
         line: token('line'),

@@ -1,34 +1,39 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
-  ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
-  BedDouble,
+  ArrowDownRight,
+  Bell,
   Building2,
-  CheckCircle2,
+  CalendarDays,
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   FileText,
   Hourglass,
   Inbox,
-  KeyRound,
+  Link2,
   LogIn,
-  LogOut,
   Moon,
   Percent,
+  PlusCircle,
   Send,
-  Sparkles,
-  TrendingUp,
+  Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { apiClient } from '../../lib/apiClient';
 import { cn, formatCurrency } from '../../lib/utils';
+import { houseLabel } from '../../lib/villaName';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useAuthStore } from '../../store/authStore';
 import { useExtrasSummary } from '../extras/api';
 import { useDashboard } from './useDashboard';
+
+/* ───────────────────────────── Data ───────────────────────────── */
 
 interface StayCard {
   id: string;
@@ -48,248 +53,583 @@ interface Today {
   upcoming: StayCard[];
   todo: { pendingRequests: number; overdueExtras: number; toInvite: number; draftStatements: number; statementsMonth: string };
 }
+interface Week {
+  start: string;
+  days: { date: string; arrivals: StayCard[]; departures: StayCard[]; inHouse: StayCard[] }[];
+}
+interface PeriodFigures {
+  extrasDone: number;
+  extrasTotal: number;
+  extrasToConfirm: number;
+  arrivals: number;
+  nights: number;
+}
+interface Overview {
+  occupancy: { label: string; rate: number | null; current?: boolean }[];
+  week: PeriodFigures;
+  month: PeriodFigures;
+}
+interface VillaRow {
+  id: string;
+  name: string;
+  city: string;
+  coverImage?: string | null;
+  images?: string[];
+  parentVillaId?: string | null;
+  formulas?: { id: string }[];
+}
+interface Notice {
+  id: string;
+  title: string;
+  body: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+const get = async <T,>(url: string) => {
+  const r = await apiClient.get(url);
+  return (r.data?.data ?? r.data) as T;
+};
+
+/* ───────────────────────────── Helpers ───────────────────────────── */
 
 const ease = [0.22, 1, 0.36, 1] as const;
 const rise = (i: number) => ({ initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { delay: 0.04 * i, duration: 0.35, ease } });
-const shortDay = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) : '—');
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+const utc = (iso: string) => new Date(`${iso}T00:00:00Z`);
+const shortDay = (iso: string | null) => (iso ? utc(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '—');
+const DAY = 86_400_000;
+const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+const todayIso = () => {
+  const n = new Date();
+  return isoDay(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()));
+};
+const ago = (iso: string) => {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return 'à l’instant';
+  if (min < 60) return `il y a ${min} min`;
+  if (min < 48 * 60) return `il y a ${Math.round(min / 60)} h`;
+  return `il y a ${Math.round(min / 1440)} j`;
+};
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('');
 
-/** One guest, Airbnb style: the villa's photo, who, where, when. Opens the stay. */
-function GuestCard({ s, kind }: { s: StayCard; kind: 'arrival' | 'departure' | 'inHouse' | 'upcoming' }) {
+/** A white rounded tile of the mosaic. */
+function Tile({ className, children, delay = 0 }: { className?: string; children: React.ReactNode; delay?: number }) {
   return (
-    <Link to={`/reservations?stay=${s.id}`} className="group block w-[230px] sm:w-[250px] shrink-0 snap-start">
-      <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-surface-2">
-        {s.villa.photo ? (
-          <img src={s.villa.photo} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-line-strong">
-            <Building2 size={34} />
-          </div>
-        )}
-        {(kind === 'arrival' || kind === 'upcoming') && (
-          <span
-            className={cn(
-              'absolute top-2.5 left-2.5 h-7 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 shadow-card',
-              s.invited ? 'bg-surface/95 text-ink' : 'bg-primary text-on-primary',
-            )}
-          >
-            {s.invited ? <CheckCircle2 size={13} className="text-success" /> : <Send size={12} />}
-            {s.invited ? 'Invité' : 'À inviter'}
-          </span>
-        )}
-      </div>
-      <div className="mt-2.5 px-0.5">
-        <p className="text-[15px] font-semibold text-ink truncate">{s.guest}</p>
-        <p className="text-[13px] text-muted truncate">{s.villa.name}</p>
-        <p className="text-[13px] text-ink-soft mt-0.5">
-          {kind === 'departure' ? `Départ · arrivé ${shortDay(s.checkIn)}` : kind === 'inHouse' ? `Jusqu’au ${shortDay(s.checkOut)}` : shortDay(s.checkIn)}
-          {s.nights ? ` · ${plural(s.nights, 'nuit')}` : ''}
-          {s.guests ? ` · ${s.guests} pers.` : ''}
-        </p>
-      </div>
-    </Link>
+    <motion.section {...rise(delay)} className={cn('rounded-[28px] bg-surface p-5 sm:p-6', className)}>
+      {children}
+    </motion.section>
   );
 }
 
-/** A thing waiting to be done, with how many and where to go. */
-function TodoRow({ icon: Icon, label, hint, count, to, tone = 'accent' }: { icon: React.ElementType; label: string; hint: string; count: number; to: string; tone?: 'accent' | 'warning' }) {
+function TileHead({ title, action }: { title: string; action?: React.ReactNode }) {
   return (
-    <Link to={to} className="flex items-center gap-3.5 px-4 sm:px-5 py-3 hover:bg-surface-2/70 active:bg-surface-2 transition-colors">
-      <span className={cn('w-10 h-10 rounded-xl flex items-center justify-center shrink-0', tone === 'warning' ? 'bg-warning/10 text-warning' : 'bg-peach text-accent')}>
-        <Icon size={18} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-semibold text-ink">{label}</span>
-        <span className="block text-[13px] text-muted truncate">{hint}</span>
-      </span>
-      <span className="min-w-[28px] h-7 px-2 rounded-full bg-surface-2 text-[13px] font-bold text-ink inline-flex items-center justify-center tabular">{count}</span>
-      <ChevronRight size={18} className="text-line-strong shrink-0" />
-    </Link>
+    <div className="flex items-center justify-between gap-2">
+      <h2 className="text-[19px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+      {action}
+    </div>
   );
 }
 
-/** A figure, Apple widget style. */
-function Widget({ icon: Icon, label, value, sub, to, delay }: { icon: React.ElementType; label: string; value: React.ReactNode; sub?: React.ReactNode; to?: string; delay: number }) {
-  const body = (
-    <motion.div {...rise(delay)} className="h-full rounded-2xl bg-surface border border-line/80 p-4 sm:p-5 hover:shadow-lift transition-shadow">
-      <p className="flex items-center gap-1.5 text-[13px] font-medium text-muted">
-        <Icon size={15} /> {label}
-      </p>
-      <p className="mt-2 font-display text-[26px] sm:text-[30px] leading-none font-bold tracking-[-0.03em] text-ink tabular">{value}</p>
-      {sub && <p className="mt-2 text-[12.5px] text-ink-soft">{sub}</p>}
-    </motion.div>
-  );
-  return to ? (
-    <Link to={to} className="block">
-      {body}
-    </Link>
-  ) : (
-    body
-  );
-}
+const roundIcon = 'w-8 h-8 rounded-full inline-flex items-center justify-center text-ink hover:bg-surface-2 transition-colors';
 
-type Tab = 'arrivals' | 'departures' | 'inHouse' | 'upcoming';
-const TABS: { key: Tab; label: string; icon: React.ElementType; kind: 'arrival' | 'departure' | 'inHouse' | 'upcoming'; empty: string }[] = [
-  { key: 'arrivals', label: 'Arrivées', icon: LogIn, kind: 'arrival', empty: 'Aucune arrivée aujourd’hui.' },
-  { key: 'departures', label: 'Départs', icon: LogOut, kind: 'departure', empty: 'Aucun départ aujourd’hui.' },
-  { key: 'inHouse', label: 'En cours', icon: KeyRound, kind: 'inHouse', empty: 'Aucun séjour en cours.' },
-  { key: 'upcoming', label: 'Cette semaine', icon: BedDouble, kind: 'upcoming', empty: 'Aucune arrivée dans les 7 jours.' },
-];
+/* ───────────────────────────── Page ───────────────────────────── */
 
-/** Home, like Airbnb's host "Today": what to do first, today's guests, then the figures. */
+/** Home: a mosaic of what matters today — the day, the villas, the figures, the week, what is waiting. */
 export function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const { data: dash, isLoading: loadingKpis } = useDashboard();
   const { data: summary } = useExtrasSummary();
-  const { data: today, isLoading } = useQuery({
-    queryKey: ['dashboard', 'today'],
-    queryFn: async () => {
-      const r = await apiClient.get('/dashboard/today');
-      return (r.data?.data ?? r.data) as Today;
-    },
-    refetchInterval: 60_000,
+  const { data: today } = useQuery({ queryKey: ['dashboard', 'today'], queryFn: () => get<Today>('/dashboard/today'), refetchInterval: 60_000 });
+  const { data: overview } = useQuery({ queryKey: ['dashboard', 'overview'], queryFn: () => get<Overview>('/dashboard/overview'), refetchInterval: 5 * 60_000 });
+  const { data: villasRaw } = useQuery({ queryKey: ['villas', 'home'], queryFn: () => get<VillaRow[] | { data: VillaRow[] }>('/villas?limit=100&isActive=true') });
+  const { data: noticesRaw } = useQuery({ queryKey: ['notifications', 'home'], queryFn: () => get<{ items: Notice[] } | Notice[]>('/notifications?limit=6') });
+
+  const [weekStart, setWeekStart] = useState<string | null>(null);
+  const { data: week } = useQuery({
+    queryKey: ['dashboard', 'week', weekStart],
+    queryFn: () => get<Week>(`/dashboard/week${weekStart ? `?start=${weekStart}` : ''}`),
+    placeholderData: (prev) => prev,
   });
-  const [tab, setTab] = useState<Tab | null>(null);
+  const [selected, setSelected] = useState(todayIso());
+  const [statsPeriod, setStatsPeriod] = useState<'week' | 'month'>('week');
+  const [sideTab, setSideTab] = useState<'todo' | 'news'>('todo');
+  const [dismissed, setDismissed] = useState<string[]>([]);
+
+  const k = dash?.kpis;
+  const a = summary?.alerts;
+  const villas = useMemo(() => {
+    const list = Array.isArray(villasRaw) ? villasRaw : villasRaw?.data ?? [];
+    return list.filter((v) => !v.parentVillaId);
+  }, [villasRaw]);
+  const notices = Array.isArray(noticesRaw) ? noticesRaw : noticesRaw?.items ?? [];
+  const photoOf = (v: VillaRow) => v.coverImage || v.images?.[0] || null;
+  const withPhotos = villas.filter(photoOf);
 
   const hour = new Date().getHours();
   const hello = hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour';
   const dateLine = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const k = dash?.kpis;
-  const a = summary?.alerts;
 
   // What is waiting, most urgent first (only what is not zero).
   const todo = [
-    today && today.todo.pendingRequests > 0 && { icon: Inbox, label: 'Demandes de clients', hint: 'Extras demandés, à confirmer', count: today.todo.pendingRequests, to: '/commandes' },
-    today && today.todo.toInvite > 0 && { icon: Send, label: 'Clients à inviter', hint: 'Arrivent dans les 7 jours, sans leur lien séjour', count: today.todo.toInvite, to: '/accueil' },
-    today && today.todo.overdueExtras > 0 && { icon: Hourglass, label: 'Extras passés à clôturer', hint: 'Pas encore « Réalisée » : hors chiffre d’affaires', count: today.todo.overdueExtras, to: '/extras/saisie?stays=all', tone: 'warning' as const },
-    a && a.pendingSettlements > 0 && { icon: Wallet, label: 'Règlements à valider', hint: 'Saisis, en attente de validation', count: a.pendingSettlements, to: '/extras/reglements?status=PENDING' },
-    a && a.incompleteExtras > 0 && { icon: CircleAlert, label: 'Extras à compléter', hint: 'Prix, coût, date ou séjour manquant', count: a.incompleteExtras, to: '/extras/saisie?incomplete=true', tone: 'warning' as const },
-    a && a.settingsToCheck > 0 && { icon: Percent, label: 'Taux de commission à renseigner', hint: 'Propriétaires ou salariés sans taux', count: a.settingsToCheck, to: '/extras/reglages?section=commissions' },
-    today && today.todo.draftStatements > 0 && { icon: FileText, label: 'Relevés propriétaires à envoyer', hint: 'Brouillons du mois écoulé', count: today.todo.draftStatements, to: '/releves' },
-  ].filter(Boolean) as { icon: React.ElementType; label: string; hint: string; count: number; to: string; tone?: 'accent' | 'warning' }[];
+    today && today.todo.pendingRequests > 0 && { icon: Inbox, label: 'Demandes de clients à confirmer', kind: 'Demandes', count: today.todo.pendingRequests, to: '/commandes' },
+    today && today.todo.toInvite > 0 && { icon: Send, label: 'Clients à inviter (arrivent dans les 7 jours)', kind: 'Accueil clients', count: today.todo.toInvite, to: '/accueil' },
+    today && today.todo.overdueExtras > 0 && { icon: Hourglass, label: 'Extras passés à clôturer', kind: 'Extras', count: today.todo.overdueExtras, to: '/extras/saisie?stays=all' },
+    a && a.pendingSettlements > 0 && { icon: Wallet, label: 'Règlements à valider', kind: 'Règlements', count: a.pendingSettlements, to: '/extras/reglements?status=PENDING' },
+    a && a.incompleteExtras > 0 && { icon: CircleAlert, label: 'Extras à compléter (prix, coût, date…)', kind: 'Extras', count: a.incompleteExtras, to: '/extras/saisie?incomplete=true' },
+    a && a.settingsToCheck > 0 && { icon: Percent, label: 'Taux de commission à renseigner', kind: 'Réglages', count: a.settingsToCheck, to: '/extras/reglages?section=commissions' },
+    today && today.todo.draftStatements > 0 && { icon: FileText, label: 'Relevés propriétaires à envoyer', kind: 'Relevés', count: today.todo.draftStatements, to: '/releves' },
+  ].filter(Boolean) as { icon: React.ElementType; label: string; kind: string; count: number; to: string }[];
 
-  // Open on the first tab that has someone.
-  const shown: Tab = tab ?? (today ? (TABS.find((t) => today[t.key].length)?.key ?? 'arrivals') : 'arrivals');
-  const current = TABS.find((t) => t.key === shown)!;
-  const list = today?.[shown] ?? [];
+  // The next guest to welcome (today, then the coming days), one at a time.
+  const nextGuests = [...(today?.arrivals ?? []), ...(today?.upcoming ?? [])].filter((s) => !dismissed.includes(s.id));
+  const next = nextGuests[0];
+
+  // Revenue split (accommodation / extras) for the bar.
+  const acc = k?.accommodationRevenue ?? 0;
+  const ext = k?.extrasRevenue ?? 0;
+  const total = acc + ext;
+  const share = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+
+  const figures = overview?.[statsPeriod];
+  const occ = overview?.occupancy?.length ? overview.occupancy : k ? [{ label: 'ce soir', rate: k.occupancyRate / 100, current: true }] : [];
+  const occCurrent = occ.find((o) => o.current);
+  const occBase = occ[0];
+  const occDelta = occCurrent?.rate != null && occBase && occBase !== occCurrent && occBase.rate != null ? Math.round((occCurrent.rate - occBase.rate) * 100) : null;
+
+  const day = week?.days.find((d) => d.date === selected);
+  const dayCards = day
+    ? [
+        ...day.arrivals.map((s) => ({ s, kind: 'Arrivée' as const })),
+        ...day.departures.map((s) => ({ s, kind: 'Départ' as const })),
+        ...day.inHouse.map((s) => ({ s, kind: 'En cours' as const })),
+      ]
+    : [];
+  const weekTitle = week ? utc(week.days[3].date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+  const moveWeek = (n: number) => {
+    const base = week ? utc(week.start).getTime() : Date.now();
+    const start = isoDay(base + n * 7 * DAY);
+    setWeekStart(start);
+    setSelected(start);
+  };
 
   return (
-    <div className="space-y-8 max-w-[1240px]">
-      <motion.header {...rise(0)}>
-        <h1 className="text-[30px] sm:text-[36px] font-bold leading-[1.08] tracking-[-0.035em] text-ink">
-          {hello}, {user?.firstName}
-        </h1>
-        <p className="mt-1.5 text-[15px] text-muted first-letter:uppercase">
-          {dateLine}
-          {today && (
+    <div className="max-w-[1480px] grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+      {/* ── Left: the mosaic ── */}
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-6 content-start min-w-0">
+        {/* Banner: the day, with a villa */}
+        <motion.section {...rise(0)} className="relative overflow-hidden rounded-[28px] bg-sand sm:col-span-2 lg:col-span-6 min-h-[188px]">
+          {withPhotos[0] && (
+            <img
+              src={photoOf(withPhotos[0])!}
+              alt=""
+              className="absolute inset-y-0 right-0 w-[48%] h-full object-cover [mask-image:linear-gradient(to_right,transparent,black_38%)] [-webkit-mask-image:linear-gradient(to_right,transparent,black_38%)]"
+            />
+          )}
+          <div className="relative p-6 sm:p-8 sm:max-w-[60%]">
+            <h1 className="text-[28px] sm:text-[34px] leading-[1.08] font-semibold tracking-[-0.03em] text-ink">
+              {hello}, {user?.firstName}
+            </h1>
+            <p className="mt-2.5 text-[15px] leading-relaxed text-ink-soft first-letter:uppercase">
+              {dateLine}
+              {today && (
+                <>
+                  {' · '}
+                  {plural(today.arrivals.length, 'arrivée')} et {plural(today.departures.length, 'départ')} aujourd’hui
+                  {today.todo.toInvite > 0 ? `, ${plural(today.todo.toInvite, 'client')} à inviter` : ''}.
+                </>
+              )}
+            </p>
+            <Link to="/reservations?new=1" className="mt-5 inline-flex items-center gap-2 h-11 pl-4 pr-5 rounded-full bg-ink text-surface text-[14.5px] font-semibold hover:opacity-90 transition-opacity">
+              <PlusCircle size={18} /> Nouvelle réservation
+            </Link>
+          </div>
+        </motion.section>
+
+        {/* Villas, as the team's faces in the reference */}
+        <Tile delay={1} className="lg:col-span-3">
+          <TileHead
+            title="Villas"
+            action={
+              <Link to="/villas" className={roundIcon} aria-label="Toutes les villas">
+                <PlusCircle size={18} />
+              </Link>
+            }
+          />
+          <div className="mt-4 max-h-[196px] overflow-y-auto pr-1 grid grid-cols-3 gap-x-3 gap-y-4">
+            {villas.length === 0
+              ? Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="w-16 h-16 rounded-full mx-auto" />)
+              : villas.map((v) => (
+                  <Link key={v.id} to={`/villas/${v.id}`} className="group flex flex-col items-center text-center">
+                    <span className="w-16 h-16 rounded-full overflow-hidden bg-surface-2 ring-2 ring-surface group-hover:ring-sand transition-shadow flex items-center justify-center">
+                      {photoOf(v) ? <img src={photoOf(v)!} alt="" loading="lazy" className="w-full h-full object-cover" /> : <Building2 size={22} className="text-line-strong" />}
+                    </span>
+                    <span className="mt-2 text-[13px] leading-tight font-medium text-ink line-clamp-2">{houseLabel(v.name, !!v.formulas?.length)}</span>
+                  </Link>
+                ))}
+          </div>
+        </Tile>
+
+        {/* Revenue of the month */}
+        <Tile delay={2} className="lg:col-span-2">
+          <TileHead
+            title="Chiffre d’affaires"
+            action={
+              <Link to="/finances" className={roundIcon} aria-label="Ouvrir Finances">
+                <ArrowRight size={17} />
+              </Link>
+            }
+          />
+          {loadingKpis || !k ? (
+            <Skeleton className="mt-6 h-24 rounded-2xl" />
+          ) : (
             <>
-              {' · '}
-              {plural(today.arrivals.length, 'arrivée')}, {plural(today.departures.length, 'départ')} aujourd’hui
+              <p className="mt-4 font-display text-[34px] leading-none font-semibold tracking-[-0.03em] text-ink tabular">{formatCurrency(Math.round(k.totalRevenue), k.revenueCurrency ?? 'MAD')}</p>
+              <p className="mt-1.5 text-[12.5px] text-muted">
+                Ce mois-ci
+                {k.revenueChange !== 0 && (
+                  <span className={cn('ml-1.5 inline-flex items-center gap-0.5 font-semibold', k.revenueChange > 0 ? 'text-success' : 'text-danger')}>
+                    {k.revenueChange > 0 ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
+                    {k.revenueChange > 0 ? '+' : ''}
+                    {k.revenueChange} %
+                  </span>
+                )}
+                {k.revenueChange !== 0 && <> vs {k.previousMonth ?? 'mois dernier'}</>}
+              </p>
+              {
+                <div className="mt-5">
+                  <div className="flex gap-[3px] h-2.5" role="img" aria-label={`Hébergement ${share(acc)} %, extras ${share(ext)} %`}>
+                    {total === 0 && <span className="flex-1 rounded-full bg-surface-2" />}
+                    {acc > 0 && <span className="rounded-full bg-ink" style={{ flexGrow: acc }} />}
+                    {ext > 0 && <span className="rounded-full bg-primary/60" style={{ flexGrow: ext }} />}
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-soft">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-ink" /> Hébergement {share(acc)} %
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-primary/60" /> Extras {share(ext)} %
+                    </span>
+                  </div>
+                </div>
+              }
             </>
           )}
-        </p>
-      </motion.header>
+        </Tile>
 
-      {/* The month's figures, first */}
-      <section aria-label="Chiffres">
-        <h2 className="text-[20px] font-bold tracking-[-0.02em] mb-3">Ce mois-ci</h2>
-        {loadingKpis || !k ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-[124px] rounded-2xl" />
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <Widget
-              delay={1}
-              icon={TrendingUp}
-              label="Chiffre d’affaires"
-              to="/finances"
-              value={formatCurrency(Math.round(k.totalRevenue), k.revenueCurrency ?? 'MAD')}
-              sub={
-                k.revenueChange !== 0 ? (
-                  <span className={cn('inline-flex items-center gap-0.5 font-semibold', k.revenueChange > 0 ? 'text-success' : 'text-danger')}>
-                    {k.revenueChange > 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
-                    {k.revenueChange > 0 ? '+' : ''}
-                    {k.revenueChange} % <span className="font-normal text-muted">vs {k.previousMonth ?? 'mois dernier'}</span>
-                  </span>
-                ) : (
-                  'Hébergement + extras'
-                )
-              }
-            />
-            <Widget delay={2} icon={Moon} label="Occupation ce soir" value={`${k.occupancyRate} %`} sub={`${k.activeVillas} villas actives`} to="/performance" />
-            <Widget delay={3} icon={KeyRound} label="Séjours en cours" value={k.activeReservations} sub="Arrivés, pas encore partis" to="/reservations" />
-            <Widget delay={4} icon={Sparkles} label="Extras du mois" value={k.ordersThisMonth} sub={`${k.pendingOrders} en attente`} to="/extras/saisie" />
-          </div>
-        )}
-      </section>
-
-      {/* What to do first */}
-      <motion.section {...rise(5)} aria-label="À faire">
-        <h2 className="text-[20px] font-bold tracking-[-0.02em] mb-3">À faire</h2>
-        {isLoading ? (
-          <Skeleton className="h-40 rounded-2xl" />
-        ) : todo.length === 0 ? (
-          <div className="rounded-2xl bg-surface border border-line/80 px-5 py-6 flex items-center gap-3 text-[15px] text-ink-soft">
-            <CheckCircle2 size={22} className="text-success" /> Tout est à jour. Rien n’attend.
-          </div>
-        ) : (
-          <div className="rounded-2xl bg-surface border border-line/80 divide-y divide-line/70 overflow-hidden">
-            {todo.map((t) => (
-              <TodoRow key={t.label} {...t} />
-            ))}
-          </div>
-        )}
-      </motion.section>
-
-      {/* Today's guests, Airbnb style */}
-      <motion.section {...rise(6)} aria-label="Clients">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <h2 className="text-[20px] font-bold tracking-[-0.02em]">Clients</h2>
-          <Link to="/reservations" className="text-[14px] font-semibold text-accent hover:underline">
-            Calendrier
+        {/* Occupancy: this month, the month before, the same month last year */}
+        <Tile delay={3} className="lg:col-span-1 flex flex-col">
+          <Link to="/performance" className="text-[14px] font-medium text-ink-soft hover:text-ink">
+            Occupation
           </Link>
-        </div>
-        <div className="flex gap-2 overflow-x-auto scrollbar-none pb-1 -mx-1 px-1">
-          {TABS.map((t) => {
-            const n = today?.[t.key].length ?? 0;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                className={cn(
-                  'h-10 px-4 rounded-full text-[14px] font-semibold inline-flex items-center gap-2 whitespace-nowrap border transition-colors',
-                  shown === t.key ? 'bg-ink text-surface border-ink' : 'bg-surface text-ink border-line-strong hover:border-ink/40',
+          <div className="mt-3 flex-1 min-h-[132px] flex items-end justify-center gap-2" role="img" aria-label={occ.map((o) => `${o.label} : ${o.rate == null ? '—' : Math.round(o.rate * 100)} %`).join(', ')}>
+            {occ.map((o) => (
+              <div key={o.label} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                {/* The month's rate sits on its bar, as the "+56 %" of the reference */}
+                {o.current && (
+                  <span className="h-6 px-2 rounded-full bg-ink text-surface text-[11px] font-semibold inline-flex items-center whitespace-nowrap tabular">
+                    {o.rate == null ? '—' : `${Math.round(o.rate * 100)} %`}
+                  </span>
                 )}
-              >
-                {t.label}
-                <span className={cn('tabular text-[13px]', shown === t.key ? 'opacity-70' : 'text-muted')}>{n}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="mt-4">
-          {isLoading ? (
-            <div className="flex gap-4">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="w-[250px] aspect-[4/3] rounded-2xl" />
-              ))}
-            </div>
-          ) : list.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-line-strong px-5 py-8 text-center text-[14px] text-muted">{current.empty}</p>
-          ) : (
-            <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-none pb-2 -mx-1 px-1">
-              {list.map((s) => (
-                <GuestCard key={`${shown}-${s.id}`} s={s} kind={current.kind} />
-              ))}
-            </div>
+                <span
+                  className={cn('w-7 rounded-2xl', o.current ? 'bg-primary/55' : 'bg-peach')}
+                  style={{ height: `${Math.max(8, Math.round((o.rate ?? 0) * 78))}%` }}
+                  title={`${o.label} : ${o.rate == null ? '—' : Math.round(o.rate * 100)} %`}
+                />
+                <span className="text-[10.5px] text-muted whitespace-nowrap">{o.label}</span>
+              </div>
+            ))}
+          </div>
+          {occDelta != null && (
+            <p className={cn('mt-2 text-[11.5px] font-semibold text-center', occDelta >= 0 ? 'text-success' : 'text-danger')}>
+              {occDelta >= 0 ? '+' : ''}
+              {occDelta} pts vs N-1
+            </p>
           )}
-        </div>
-      </motion.section>
+        </Tile>
 
+        {/* Statistics of the week / month */}
+        <Tile delay={4} className="sm:col-span-2 lg:col-span-3">
+          <TileHead
+            title="Statistiques"
+            action={
+              <div className="inline-flex rounded-full bg-surface-2 p-0.5" role="tablist" aria-label="Période">
+                {(['week', 'month'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="tab"
+                    aria-selected={statsPeriod === p}
+                    onClick={() => setStatsPeriod(p)}
+                    className={cn('h-7 px-3 rounded-full text-[12.5px] font-semibold transition-colors', statsPeriod === p ? 'bg-ink text-surface' : 'text-ink-soft hover:text-ink')}
+                  >
+                    {p === 'week' ? 'Semaine' : 'Mois'}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+          {!figures ? (
+            <Skeleton className="mt-6 h-40 rounded-2xl" />
+          ) : (
+            <>
+              <p className="mt-5 flex items-baseline gap-3 text-ink">
+                <span className="font-display text-[46px] leading-none font-semibold tracking-[-0.04em] tabular">{figures.extrasDone}</span>
+                <span className="w-px h-9 bg-line-strong self-center" aria-hidden />
+                <span className="font-display text-[46px] leading-none font-semibold tracking-[-0.04em] tabular">{figures.extrasTotal}</span>
+                <span className="text-[13px] text-muted leading-snug">
+                  extras réalisés
+                  <br />
+                  {statsPeriod === 'week' ? 'cette semaine' : 'ce mois-ci'}
+                </span>
+              </p>
+              <div className="mt-5 grid grid-cols-2 gap-3">
+                {(
+                  [
+                    [LogIn, figures.arrivals, figures.arrivals > 1 ? 'arrivées' : 'arrivée', '/reservations'],
+                    [Moon, figures.nights, figures.nights > 1 ? 'nuits réservées' : 'nuit réservée', '/performance'],
+                  ] as const
+                ).map(([Icon, n, label, to]) => (
+                  <Link key={to} to={to} className="rounded-2xl bg-canvas px-4 py-5 text-center hover:bg-surface-2 transition-colors">
+                    <Icon size={30} strokeWidth={1.4} className="mx-auto text-ink" />
+                    <p className="mt-3 font-display text-[24px] leading-none font-semibold text-ink tabular">{n}</p>
+                    <p className="mt-1.5 text-[13px] text-ink-soft">{label}</p>
+                  </Link>
+                ))}
+              </div>
+              {figures.extrasToConfirm > 0 && (
+                <Link to="/commandes" className="mt-3 block text-[12.5px] font-semibold text-accent hover:underline">
+                  {plural(figures.extrasToConfirm, 'extra')} à confirmer →
+                </Link>
+              )}
+            </>
+          )}
+        </Tile>
+
+        <div className="grid gap-5 content-start sm:col-span-2 lg:col-span-3">
+          {/* The next guest, as the reminder card of the reference */}
+          <motion.section {...rise(5)} className="rounded-[28px] bg-rail px-5 py-7 flex items-center justify-center min-h-[128px]">
+            {next ? (
+              <div className="relative w-full max-w-[360px]">
+                <span aria-hidden className="absolute inset-x-6 -bottom-3 h-full rounded-2xl bg-white/40" />
+                <span aria-hidden className="absolute inset-x-3 -bottom-1.5 h-full rounded-2xl bg-white/70" />
+                <div className="relative flex items-center gap-3 rounded-2xl bg-white px-3.5 py-3 shadow-card">
+                  <span className="w-10 h-10 rounded-xl bg-peach text-accent flex items-center justify-center shrink-0">
+                    <LogIn size={18} />
+                  </span>
+                  <Link to={`/reservations?stay=${next.id}`} className="min-w-0 flex-1">
+                    <p className="text-[13.5px] font-semibold text-[#1D1D1F] truncate">Prochaine arrivée · {next.guest}</p>
+                    <p className="text-[12px] text-[#6E6E73] truncate">
+                      {next.villa.name} · {next.checkIn === today?.date ? 'aujourd’hui' : shortDay(next.checkIn)}
+                      {next.invited ? '' : ' · à inviter'}
+                    </p>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setDismissed((d) => [...d, next.id])}
+                    aria-label="Voir la suivante"
+                    title="Voir la suivante"
+                    className="w-8 h-8 rounded-full border border-[#E5E5EA] text-[#6E6E73] hover:text-[#1D1D1F] inline-flex items-center justify-center shrink-0"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[13.5px] text-white/70">Aucune arrivée prévue dans les 7 jours.</p>
+            )}
+          </motion.section>
+
+          {/* Invite the guests, as the offer card of the reference */}
+          <Tile delay={6} className="p-3 sm:p-3">
+            <div className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-4 items-stretch">
+              <div className="rounded-[22px] overflow-hidden bg-sand min-h-[168px]">
+                {(withPhotos[1] ?? withPhotos[0]) && <img src={photoOf(withPhotos[1] ?? withPhotos[0])!} alt="" loading="lazy" className="w-full h-full object-cover" />}
+              </div>
+              <div className="py-3 pr-2 flex flex-col">
+                <p className="text-[21px] leading-[1.15] font-semibold tracking-[-0.02em] text-ink">Offrez le livret d’accueil</p>
+                <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">Adresse, codes, wifi et extras à réserver : un lien personnel pour chaque client.</p>
+                <Link to="/accueil" className="mt-auto pt-4 self-start">
+                  <span className="inline-flex items-center gap-2 h-10 pl-2 pr-4 rounded-full bg-sand text-ink text-[14px] font-semibold hover:opacity-90">
+                    <span className="w-7 h-7 rounded-full bg-surface inline-flex items-center justify-center">
+                      <Send size={13} />
+                    </span>
+                    Inviter un client
+                  </span>
+                </Link>
+              </div>
+            </div>
+          </Tile>
+        </div>
+      </div>
+
+      {/* ── Right: the week, its stays, what is waiting ── */}
+      <aside className="grid gap-6 content-start min-w-0">
+        <motion.section {...rise(2)} className="min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[28px] font-semibold tracking-[-0.03em] text-ink first-letter:uppercase">{weekTitle || ' '}</h2>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => moveWeek(-1)} aria-label="Semaine précédente" className="w-10 h-10 rounded-full bg-surface inline-flex items-center justify-center text-ink hover:shadow-card">
+                <ChevronLeft size={18} />
+              </button>
+              <button type="button" onClick={() => moveWeek(1)} aria-label="Semaine suivante" className="w-10 h-10 rounded-full bg-surface inline-flex items-center justify-center text-ink hover:shadow-card">
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </div>
+          <div className="mt-4 grid grid-cols-7 gap-1.5" role="tablist" aria-label="Jours de la semaine">
+            {(week?.days ?? []).map((d) => {
+              const t = utc(d.date);
+              const isToday = d.date === todayIso();
+              const isSel = d.date === selected;
+              const moves = d.arrivals.length + d.departures.length;
+              return (
+                <button
+                  key={d.date}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSel}
+                  onClick={() => setSelected(d.date)}
+                  title={`${plural(d.arrivals.length, 'arrivée')}, ${plural(d.departures.length, 'départ')}`}
+                  className={cn(
+                    'relative flex flex-col items-center gap-1 py-2.5 rounded-2xl transition-colors',
+                    isSel ? 'bg-ink text-surface' : isToday ? 'bg-surface text-ink ring-1 ring-ink/20' : 'text-ink hover:bg-surface',
+                  )}
+                >
+                  <span className={cn('text-[11.5px] capitalize', isSel ? 'text-surface/80' : 'text-muted')}>{t.toLocaleDateString('fr-FR', { weekday: 'short', timeZone: 'UTC' }).replace('.', '')}</span>
+                  <span className="text-[16px] font-semibold tabular">{t.getUTCDate()}</span>
+                  <span className={cn('w-1.5 h-1.5 rounded-full', moves ? (isSel ? 'bg-sand' : 'bg-primary') : 'bg-transparent')} />
+                </button>
+              );
+            })}
+          </div>
+        </motion.section>
+
+        <motion.section {...rise(3)} className="min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Séjours du jour</h2>
+            <Link to="/reservations" className={roundIcon} aria-label="Ouvrir le calendrier">
+              <CalendarDays size={18} />
+            </Link>
+          </div>
+          <div className="mt-3 flex gap-3 overflow-x-auto snap-x scrollbar-none -mx-1 px-1 pb-1">
+            {!week ? (
+              Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="w-[168px] h-[210px] rounded-[22px] shrink-0" />)
+            ) : dayCards.length === 0 ? (
+              <p className="w-full rounded-[22px] bg-surface px-4 py-8 text-center text-[13.5px] text-muted">Aucune arrivée, aucun départ ni séjour en cours ce jour-là.</p>
+            ) : (
+              dayCards.map(({ s, kind }) => (
+                <Link key={`${kind}-${s.id}`} to={`/reservations?stay=${s.id}`} className="group w-[168px] shrink-0 snap-start rounded-[22px] bg-surface p-2.5">
+                  <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-surface-2">
+                    {s.villa.photo ? (
+                      <img src={s.villa.photo} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-line-strong">
+                        <Building2 size={26} />
+                      </div>
+                    )}
+                    <span className={cn('absolute top-2 left-2 h-6 px-2 rounded-full text-[11px] font-semibold inline-flex items-center', kind === 'Arrivée' ? 'bg-primary text-on-primary' : kind === 'Départ' ? 'bg-surface text-ink' : 'bg-[#1D1D1F]/80 text-white')}>
+                      {kind}
+                    </span>
+                    {s.nights != null && <span className="absolute bottom-2 right-2 h-6 px-2 rounded-full bg-[#1D1D1F]/85 text-white text-[11px] font-semibold inline-flex items-center">{plural(s.nights, 'nuit')}</span>}
+                  </div>
+                  <p className="mt-2 px-0.5 text-[13px] font-semibold leading-snug text-ink line-clamp-2">{s.guest}</p>
+                  <p className="px-0.5 text-[12px] text-muted truncate">{s.villa.name}</p>
+                  <p className="mt-1.5 px-0.5 flex items-center gap-2.5 text-[11.5px] text-muted whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarDays size={12} /> {shortDay(s.checkIn)}
+                    </span>
+                    {s.guests != null && (
+                      <span className="inline-flex items-center gap-1">
+                        <Users size={12} /> {s.guests}
+                      </span>
+                    )}
+                    <span className={cn('ml-auto inline-flex items-center', s.invited ? 'text-success' : 'text-accent')} title={s.invited ? 'Client invité à son espace séjour' : 'Client pas encore invité'}>
+                      <Send size={12} />
+                      <span className="sr-only">{s.invited ? 'invité' : 'à inviter'}</span>
+                    </span>
+                  </p>
+                </Link>
+              ))
+            )}
+          </div>
+        </motion.section>
+
+        <motion.section {...rise(4)} className="min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">À suivre</h2>
+            <Link to="/notifications" className="w-8 h-8 rounded-full bg-ink text-surface inline-flex items-center justify-center" aria-label="Toutes les notifications">
+              <Bell size={15} />
+            </Link>
+          </div>
+          <div className="mt-2 flex gap-5 border-b border-line text-[13.5px]" role="tablist">
+            {(
+              [
+                ['todo', `À faire${todo.length ? ` (${todo.length})` : ''}`],
+                ['news', 'Notifications'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={sideTab === key}
+                onClick={() => setSideTab(key)}
+                className={cn('-mb-px pb-2 border-b-2 transition-colors', sideTab === key ? 'border-ink text-ink font-semibold' : 'border-transparent text-muted hover:text-ink')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 space-y-2.5">
+            {sideTab === 'todo' ? (
+              todo.length === 0 ? (
+                <p className="rounded-[20px] bg-surface px-4 py-6 text-center text-[13.5px] text-success font-semibold">Tout est à jour. Rien n’attend.</p>
+              ) : (
+                todo.map((t) => (
+                  <Link key={t.label} to={t.to} className="flex items-start gap-3 rounded-[20px] bg-surface p-3.5 hover:shadow-card transition-shadow">
+                    <span className="w-10 h-10 rounded-full bg-peach text-accent flex items-center justify-center shrink-0">
+                      <t.icon size={17} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13.5px] font-medium leading-snug text-ink">{t.label}</span>
+                      <span className="mt-1 block text-[11.5px] text-muted">{t.kind}</span>
+                    </span>
+                    <span className="h-6 min-w-[26px] px-2 rounded-full bg-ink text-surface text-[12px] font-semibold inline-flex items-center justify-center tabular">{t.count}</span>
+                  </Link>
+                ))
+              )
+            ) : notices.length === 0 ? (
+              <p className="rounded-[20px] bg-surface px-4 py-6 text-center text-[13.5px] text-muted">Aucune notification.</p>
+            ) : (
+              notices.slice(0, 5).map((n) => (
+                <Link key={n.id} to="/notifications" className="flex items-start gap-3 rounded-[20px] bg-surface p-3.5 hover:shadow-card transition-shadow">
+                  <span className={cn('w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-[13px] font-semibold', n.isRead ? 'bg-surface-2 text-ink-soft' : 'bg-sand text-ink')}>
+                    {initials(n.title) || <Bell size={15} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-medium leading-snug text-ink line-clamp-2">{n.title}</span>
+                    {n.body && <span className="block text-[12px] text-ink-soft line-clamp-1">{n.body}</span>}
+                    <span className="mt-1 flex items-center justify-between text-[11.5px] text-muted">
+                      <span>{n.isRead ? 'Lue' : 'Nouvelle'}</span>
+                      <span>{ago(n.createdAt)}</span>
+                    </span>
+                  </span>
+                  <span className="h-6 px-2 rounded-full bg-ink text-surface text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                    <Link2 size={11} /> Voir
+                  </span>
+                </Link>
+              ))
+            )}
+          </div>
+        </motion.section>
+      </aside>
     </div>
   );
 }

@@ -28,6 +28,8 @@
     --c-on-accent: 255 255 255;
     --c-gold: 232 168 130;        /* sand, decorative */
     --c-peach: 250 238 230;       /* sand panels */
+    --c-rail: 29 29 31;           /* the dark navigation rail */
+    --c-sand: 240 226 214;        /* warmer sand, banners */
     --c-primary: 178 80 44;       /* terracotta buttons and selections */
     --c-primary-hover: 152 66 34;
     --c-on-primary: 255 255 255;
@@ -63,6 +65,8 @@
     --c-on-accent: 20 14 10;
     --c-gold: 232 168 130;
     --c-peach: 52 36 30;
+    --c-rail: 40 40 44;
+    --c-sand: 64 44 36;
     --c-primary: 232 122 82;
     --c-primary-hover: 240 142 106;
     --c-on-primary: 20 14 10;

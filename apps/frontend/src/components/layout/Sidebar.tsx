@@ -211,18 +211,77 @@ export function SidebarContent({ collapsed, mobile }: SidebarContentProps) {
   );
 }
 
-/** Desktop sidebar (≥ lg). On smaller screens the AppShell renders a drawer instead. */
-export function Sidebar() {
-  const { sidebarCollapsed } = useUIStore();
-
+/** One section of the dark rail: its icon, its name on hover, a sand pill when it is open. */
+function RailItem({ group, badge }: { group: NavGroup & { home: NavPage }; badge?: number }) {
+  const location = useLocation();
+  const { label, icon: Icon } = group;
+  const active = group.pages.some((p) => pageMatches(p, location.pathname));
   return (
-    <motion.aside
-      initial={false}
-      animate={{ width: sidebarCollapsed ? 76 : 236 }}
-      transition={{ duration: 0.2, ease: 'easeOut' }}
-      className="hidden lg:block h-full bg-surface border-r border-line overflow-hidden shrink-0"
+    <NavLink
+      to={group.home.path}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'group relative w-11 h-11 rounded-full flex items-center justify-center transition-colors duration-150 outline-none',
+        active ? 'bg-sand text-ink' : 'text-white/55 hover:text-white hover:bg-white/10 focus-visible:bg-white/10 focus-visible:text-white',
+      )}
     >
-      <SidebarContent collapsed={sidebarCollapsed} />
-    </motion.aside>
+      <Icon size={19} strokeWidth={active ? 2.2 : 1.8} />
+      {badge != null && badge > 0 && <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary ring-2 ring-rail" aria-label={`${badge} non lu${badge > 1 ? 's' : ''}`} />}
+      {/* The notch beside the open section, as in the reference design */}
+      {active && <span aria-hidden className="absolute left-[calc(100%+12px)] w-2 h-3.5 rounded-r-full bg-rail" />}
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute left-[calc(100%+22px)] z-50 whitespace-nowrap rounded-lg bg-rail px-2.5 py-1.5 text-[12.5px] font-medium text-white opacity-0 shadow-pop transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+      >
+        {label}
+      </span>
+    </NavLink>
+  );
+}
+
+/** Desktop navigation (≥ lg): the dark rounded rail with the sections' icons. Phones keep the tab bar. */
+export function Sidebar() {
+  const { user, logout } = useAuthStore();
+  const navigate = useNavigate();
+  const { data: unread } = useQuery({
+    queryKey: ['notifications-unread-count'],
+    queryFn: async () => {
+      const res = await apiClient.get('/notifications/unread-count');
+      return ((res.data?.data ?? res.data)?.count ?? 0) as number;
+    },
+    refetchInterval: 30000,
+  });
+  const groups = groupsFor(user?.role);
+  return (
+    <aside className="hidden lg:flex shrink-0 py-4 pl-4">
+      <nav aria-label="Navigation principale" className="w-[68px] h-full rounded-[28px] bg-rail flex flex-col items-center py-5">
+        <NavLink
+          to="/"
+          aria-label="Accueil MALODGE CLUB"
+          title={`MALODGE CLUB · version ${__APP_VERSION__}`}
+          className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/10"
+        >
+          <LogoMark size={28} className="text-white" />
+        </NavLink>
+        <div className="mt-8 flex-1 flex flex-col items-center gap-2.5 overflow-visible">
+          {groups.map((g) => (
+            <RailItem key={g.key} group={g} badge={g.key === 'messages' ? unread ?? 0 : undefined} />
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            logout();
+            navigate('/login');
+          }}
+          aria-label="Se déconnecter"
+          title="Se déconnecter"
+          className="w-11 h-11 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10"
+        >
+          <LogOut size={18} strokeWidth={1.8} />
+        </button>
+      </nav>
+    </aside>
   );
 }

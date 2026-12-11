@@ -37,4 +37,23 @@ describe('dashboard', () => {
     expect(kpis.activeReservations).toBe(2);
     expect(kpis.occupancyRate).toBe(50);
   });
+
+  it('lists each day of the week: arrivals, departures and stays under way, from Monday', async () => {
+    const today = day(0).toISOString().slice(0, 10);
+    const w = await dashboard.week(today);
+    expect(w.days).toHaveLength(7);
+    expect(new Date(`${w.start}T00:00:00Z`).getUTCDay()).toBe(1);
+    const t = w.days.find((d) => d.date === today)!;
+    // The Riad stay leaves today; the Villa 58 one (a formula) is under way, shown with its house's listing.
+    expect(t.departures.map((c) => c.villa.name)).toEqual(['Riad']);
+    expect(t.inHouse).toHaveLength(1);
+    expect(t.inHouse[0]).toMatchObject({ guest: expect.any(String), nights: 5 });
+    expect(w.days.flatMap((d) => d.arrivals).every((c) => c.checkIn! >= w.start!)).toBe(true);
+  });
+
+  it('gives the week and month figures for the home page', async () => {
+    const o = await dashboard.overview();
+    expect(o.month).toMatchObject({ extrasDone: expect.any(Number), extrasTotal: expect.any(Number), arrivals: expect.any(Number), nights: expect.any(Number) });
+    expect(o.week.nights).toBeGreaterThanOrEqual(3);
+  });
 });
