@@ -5,6 +5,10 @@ import { Public } from '../../common/decorators/public.decorator';
 import { StatementsService } from '../statements/statements.service';
 import { previousMonth } from '../statements/statement';
 import { StaySpaceService } from '../stay-space/stay-space.service';
+import { PrismaService } from '../../prisma/prisma.service';
+
+/** When each job last ran to the end (shown in Contrôle des données › Santé). */
+export const CRON_LAST_RUN_KEY = 'cron.lastRun';
 
 /**
  * Jobs started by Vercel's scheduler (vercel.json › crons). Vercel sends
@@ -16,7 +20,14 @@ export class CronController {
   constructor(
     private statements: StatementsService,
     private stays: StaySpaceService,
+    private prisma: PrismaService,
   ) {}
+
+  private async ran(job: 'daily' | 'monthly') {
+    const row = await this.prisma.appSetting.findUnique({ where: { key: CRON_LAST_RUN_KEY } });
+    const value = { ...((row?.value as Record<string, string>) ?? {}), [job]: new Date().toISOString() };
+    await this.prisma.appSetting.upsert({ where: { key: CRON_LAST_RUN_KEY }, update: { value }, create: { key: CRON_LAST_RUN_KEY, value } });
+  }
 
   private check(auth?: string) {
     const secret = (process.env.CRON_SECRET ?? '').trim();
@@ -31,7 +42,9 @@ export class CronController {
   @Public()
   async daily(@Headers('authorization') auth?: string) {
     this.check(auth);
-    return { guests: await this.stays.daily() };
+    const guests = await this.stays.daily();
+    await this.ran('daily');
+    return { guests };
   }
 
   /** On the 1st: owners' statements of the month that just ended, as drafts to check. */
@@ -39,6 +52,8 @@ export class CronController {
   @Public()
   async monthly(@Headers('authorization') auth?: string) {
     this.check(auth);
-    return { statements: await this.statements.prepareMonth(previousMonth()) };
+    const statements = await this.statements.prepareMonth(previousMonth());
+    await this.ran('monthly');
+    return { statements };
   }
 }

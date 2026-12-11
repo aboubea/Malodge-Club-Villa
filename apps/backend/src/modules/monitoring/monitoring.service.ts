@@ -168,6 +168,8 @@ export class MonitoringService {
       })
       .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
     const mail = this.mail.status();
+    // Scheduled jobs (Vercel cron): they only run with CRON_SECRET set in Vercel.
+    const lastRun = ((await this.prisma.appSetting.findUnique({ where: { key: 'cron.lastRun' } }))?.value ?? {}) as { daily?: string; monthly?: string };
     const publicPasswordAccounts = await this.adminsWithPublicPassword().catch(() => [] as string[]);
     return {
       incidents,
@@ -176,6 +178,7 @@ export class MonitoringService {
         mailConfigured: mail.configured,
         mailSenderIsDefault: mail.fromIsDefault,
         alertRecipients: (process.env.ALERT_EMAIL ?? '').trim() ? 'ALERT_EMAIL' : 'administrateurs',
+        cron: { configured: !!(process.env.CRON_SECRET ?? '').trim(), lastDaily: lastRun.daily ?? null, lastMonthly: lastRun.monthly ?? null },
         publicPasswordAccounts,
       },
     };

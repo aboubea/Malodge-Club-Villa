@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, KeyRound, Mail, Plug, ServerCrash, ShieldAlert, ShieldX, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, Clock, KeyRound, Mail, Plug, ServerCrash, ShieldAlert, ShieldX, TriangleAlert } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { Button } from '../../components/ui/Button';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
@@ -10,7 +10,7 @@ import { cn } from '../../lib/utils';
 type Kind = 'api' | 'lodgify' | 'mail';
 interface Overview {
   incidents: { id: string; kind: Kind; message: string; route: string | null; status: number | null; count: number; firstSeen: string; lastSeen: string }[];
-  checks: { jwtSecret: 'configured' | 'derived'; jwtRefreshSecret: 'configured' | 'derived'; mailConfigured: boolean; mailSenderIsDefault: boolean; alertRecipients: string; publicPasswordAccounts?: string[] };
+  checks: { jwtSecret: 'configured' | 'derived'; jwtRefreshSecret: 'configured' | 'derived'; mailConfigured: boolean; mailSenderIsDefault: boolean; alertRecipients: string; publicPasswordAccounts?: string[]; cron?: { configured: boolean; lastDaily: string | null; lastMonthly: string | null } };
   logins: { loginFailures24h: number; lockedAccounts: string[] };
 }
 
@@ -80,7 +80,7 @@ export function HealthPanel() {
         </div>
       )}
 
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <Check ok={secretsOk} icon={KeyRound}>
           {secretsOk ? (
             <>Clés de session configurées.</>
@@ -93,6 +93,20 @@ export function HealthPanel() {
         <Check ok={checks.mailConfigured && !checks.mailSenderIsDefault} icon={Mail}>
           {!checks.mailConfigured ? <b>RESEND_API_KEY absente : aucun e-mail ne part.</b> : checks.mailSenderIsDefault ? <>Expéditeur de test Resend : renseignez MAIL_FROM.</> : <>E-mails configurés.</>}
         </Check>
+        {checks.cron && (
+          <Check ok={checks.cron.configured && !!checks.cron.lastDaily && Date.now() - new Date(checks.cron.lastDaily).getTime() < 36 * 3600_000} icon={Clock}>
+            {!checks.cron.configured ? (
+              <>
+                <b>Tâches planifiées désactivées</b> : ajoutez la variable <b>CRON_SECRET</b> dans Vercel (Settings › Environment Variables), puis redéployez. Sans elle, ni la lecture Lodgify du matin, ni les e-mails
+                automatiques aux clients, ni les relevés du 1er ne partent.
+              </>
+            ) : checks.cron.lastDaily ? (
+              <>Tâches planifiées actives · dernier passage du matin {ago(checks.cron.lastDaily)}.</>
+            ) : (
+              <>Tâches planifiées prêtes : premier passage demain matin.</>
+            )}
+          </Check>
+        )}
         <Check ok={logins.lockedAccounts.length === 0} icon={ShieldAlert}>
           {logins.loginFailures24h} échec{logins.loginFailures24h > 1 ? 's' : ''} de connexion en 24 h
           {logins.lockedAccounts.length > 0 && (
